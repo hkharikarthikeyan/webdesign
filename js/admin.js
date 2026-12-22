@@ -253,8 +253,8 @@ function renderDashboardUI(stats) {
 
   if (stats.currentClass) {
     activeClassTitle.textContent = stats.currentClass.className;
-    activeClassTiming.textContent = `${stats.currentClass.classDate} | ${stats.currentClass.startTime} - ${stats.currentClass.endTime}`;
-    activeClassWindow.textContent = `Window: ${stats.currentClass.openingTime} - ${stats.currentClass.closingTime}`;
+    activeClassTiming.textContent = `${stats.currentClass.startDate} to ${stats.currentClass.endDate} | ${stats.currentClass.startTime} - ${stats.currentClass.endTime}`;
+    activeClassWindow.textContent = `Period: ${stats.currentClass.startDate} → ${stats.currentClass.endDate}`;
   } else {
     activeClassTitle.textContent = "No Active Class Session";
     activeClassTiming.textContent = "Schedule or select a class below to enable attendance.";
@@ -463,10 +463,9 @@ function setupClassManagement() {
 
   if (btnOpenModal && modalCreate) {
     btnOpenModal.addEventListener("click", () => {
-      // Pre-fill today's date
-      const dateInput = document.getElementById("classDateInput");
-      if (dateInput && !dateInput.value) {
-        dateInput.value = new Date().toISOString().substring(0, 10);
+      const startDateInput = document.getElementById("classStartDateInput");
+      if (startDateInput && !startDateInput.value) {
+        startDateInput.value = new Date().toISOString().substring(0, 10);
       }
       modalCreate.classList.add("active");
     });
@@ -483,15 +482,17 @@ function setupClassManagement() {
       e.preventDefault();
 
       const className = document.getElementById("classNameInput").value.trim();
-      const classDate = document.getElementById("classDateInput").value.trim();
+      const startDate = document.getElementById("classStartDateInput").value.trim();
+      const endDate = document.getElementById("classEndDateInput").value.trim();
       const startTime = document.getElementById("classStartTimeInput").value.trim();
       const endTime = document.getElementById("classEndTimeInput").value.trim();
-      const openingTime = document.getElementById("classOpeningTimeInput").value.trim();
-      const closingTime = document.getElementById("classClosingTimeInput").value.trim();
 
-      // Client-side validations
-      if (!className || !classDate || !startTime || !endTime || !openingTime || !closingTime) {
+      if (!className || !startDate || !endDate || !startTime || !endTime) {
         alert("All fields are mandatory.");
+        return;
+      }
+      if (endDate < startDate) {
+        alert("End Date must be on or after Start Date.");
         return;
       }
 
@@ -499,18 +500,7 @@ function setupClassManagement() {
         alert("Class Start Time must be earlier than End Time.");
         return;
       }
-      if (openingTime < startTime) {
-        alert("Attendance Opening Time must not be before Class Start Time.");
-        return;
-      }
-      if (closingTime <= openingTime) {
-        alert("Attendance Closing Time must be after Opening Time.");
-        return;
-      }
-      if (closingTime > endTime) {
-        alert("Attendance Closing Time must not exceed Class End Time.");
-        return;
-      }
+
 
       const submitBtn = formCreate.querySelector("button[type='submit']");
       submitBtn.disabled = true;
@@ -519,11 +509,10 @@ function setupClassManagement() {
       try {
         const res = await API.createClass({
           className,
-          classDate,
+          startDate,
+          endDate,
           startTime,
-          endTime,
-          openingTime,
-          closingTime
+          endTime
         });
 
         if (!res.success) {
@@ -589,9 +578,9 @@ function renderClassesTable(classes) {
     <tr>
       <td><code>${c.classId}</code></td>
       <td><strong>${escapeHtml(c.className)}</strong></td>
-      <td>${c.classDate}</td>
+      <td>${c.startDate}</td>
+      <td>${c.endDate}</td>
       <td>${c.startTime} - ${c.endTime}</td>
-      <td>${c.openingTime} - ${c.closingTime}</td>
       <td>
         <span class="badge ${c.isActive ? 'badge-present' : 'badge-scheduled'}">
           ${c.isActive ? 'ACTIVE NOW' : c.adminStatus}
@@ -650,7 +639,7 @@ async function populateClassDropdowns() {
     allClassesCache.forEach((c) => {
       const opt = document.createElement("option");
       opt.value = c.classId;
-      opt.textContent = `${c.className} (${c.classDate}) [${c.classId}]`;
+      opt.textContent = `${c.className} (${c.startDate} to ${c.endDate}) [${c.classId}]`;
       if (c.classId === currentVal) opt.selected = true;
       dd.appendChild(opt);
     });

@@ -218,9 +218,9 @@
                 <tr>
                   <th>Class ID</th>
                   <th>Class Name</th>
-                  <th>Date</th>
+                  <th>Start Date</th>
+                  <th>End Date</th>
                   <th>Class Timing</th>
-                  <th>Attendance Window</th>
                   <th>Status</th>
                   <th>Action</th>
                 </tr>
@@ -524,9 +524,15 @@
             <label class="form-label">Class Name *</label>
             <input type="text" id="classNameInput" class="form-input" placeholder="e.g. HTML & CSS Mastery" required>
           </div>
-          <div class="form-group">
-            <label class="form-label">Class Date *</label>
-            <input type="date" id="classDateInput" class="form-input" required>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+            <div class="form-group">
+              <label class="form-label">Start Date *</label>
+              <input type="date" id="classStartDateInput" class="form-input" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label">End Date *</label>
+              <input type="date" id="classEndDateInput" class="form-input" required>
+            </div>
           </div>
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
             <div class="form-group">
@@ -538,18 +544,8 @@
               <input type="time" id="classEndTimeInput" class="form-input" value="20:00" required>
             </div>
           </div>
-          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
-            <div class="form-group">
-              <label class="form-label">Attendance Opening Time *</label>
-              <input type="time" id="classOpeningTimeInput" class="form-input" value="19:00" required>
-            </div>
-            <div class="form-group">
-              <label class="form-label">Attendance Closing Time *</label>
-              <input type="time" id="classClosingTimeInput" class="form-input" value="19:15" required>
-            </div>
-          </div>
           <p style="font-size: 0.78rem; color: var(--slate-500);">
-            Note: Attendance window must fall strictly between class start time and end time.
+            Note: Attendance will remain enabled automatically every day between the start and end dates.
           </p>
         </div>
         <div class="modal-footer">

@@ -220,7 +220,7 @@ function setupDatabase() {
 
   // 2. Classes Sheet
   var classesSheet = getOrCreateSheet(ss, SHEET_CLASSES, [
-    "Class ID", "Class Name", "Class Date", "Start Time", "End Time", "Opening Time", "Closing Time", "Admin Status"
+    "Class ID", "Class Name", "Start Date", "End Date", "Start Time", "End Time", "Admin Status"
   ]);
 
   // 3. Attendance Sheet
@@ -608,12 +608,11 @@ function getDashboardStats(params) {
         currentClass = {
           classId: classData[j][0],
           className: classData[j][1],
-          classDate: normalizeDateString(classData[j][2]),
-          startTime: classData[j][3],
-          endTime: classData[j][4],
-          openingTime: classData[j][5],
-          closingTime: classData[j][6],
-          adminStatus: classData[j][7]
+          startDate: normalizeDateString(classData[j][2]),
+          endDate: normalizeDateString(classData[j][3]),
+          startTime: classData[j][4],
+          endTime: classData[j][5],
+          adminStatus: classData[j][6]
         };
         break;
       }
@@ -844,78 +843,43 @@ function getStudentsList(params) {
  */
 function createClass(params) {
   var className = String(params.className || "").trim();
-  var classDate = normalizeDateString(params.classDate);
+  var startDate = normalizeDateString(params.startDate);
+  var endDate = normalizeDateString(params.endDate);
   var startTime = normalizeTimeString(params.startTime);
   var endTime = normalizeTimeString(params.endTime);
   var openingTime = normalizeTimeString(params.openingTime);
   var closingTime = normalizeTimeString(params.closingTime);
 
-  // Validations
-  if (!className) {
-    return jsonResponse(false, "Class Name is mandatory.", null);
-  }
-  if (!classDate) {
-    return jsonResponse(false, "Class Date is mandatory and must be valid.", null);
-  }
-  if (!startTime || !endTime || !openingTime || !closingTime) {
-    return jsonResponse(false, "Start Time, End Time, Opening Time, and Closing Time are all mandatory.", null);
+  if (!className) return jsonResponse(false, "Class Name is mandatory.", null);
+  if (!startDate) return jsonResponse(false, "Start Date is mandatory.", null);
+  if (!endDate) return jsonResponse(false, "End Date is mandatory.", null);
+  if (endDate < startDate) return jsonResponse(false, "End Date must be on or after Start Date.", null);
+  if (!startTime || !endTime) {
+    return jsonResponse(false, "Start Time and End Time are mandatory.", null);
   }
 
   var startMin = parseTimeToMinutes(startTime);
   var endMin = parseTimeToMinutes(endTime);
-  var openMin = parseTimeToMinutes(openingTime);
-  var closeMin = parseTimeToMinutes(closingTime);
 
-  if (startMin < 0 || endMin < 0 || openMin < 0 || closeMin < 0) {
-    return jsonResponse(false, "Invalid time format provided. Please use standard HH:mm or HH:mm AM/PM.", null);
+  if (startMin < 0 || endMin < 0) {
+    return jsonResponse(false, "Invalid time format. Please use HH:mm.", null);
   }
-
-  if (startMin >= endMin) {
-    return jsonResponse(false, "Class Start Time must be earlier than End Time.", null);
-  }
-  if (openMin < startMin) {
-    return jsonResponse(false, "Attendance Opening Time must not be before the Class Start Time.", null);
-  }
-  if (closeMin <= openMin) {
-    return jsonResponse(false, "Attendance Closing Time must be after the Opening Time.", null);
-  }
-  if (closeMin > endMin) {
-    return jsonResponse(false, "Attendance Closing Time must not exceed the Class End Time.", null);
-  }
+  if (startMin >= endMin) return jsonResponse(false, "Class Start Time must be earlier than End Time.", null);
 
   var ss = getSpreadsheet();
   var sheet = ss.getSheetByName(SHEET_CLASSES);
-  if (!sheet) {
-    setupDatabase();
-    sheet = ss.getSheetByName(SHEET_CLASSES);
-  }
+  if (!sheet) { setupDatabase(); sheet = ss.getSheetByName(SHEET_CLASSES); }
 
-  // Generate unique class ID: CLS-YYYYMMDD-XXX
-  var dateClean = classDate.replace(/-/g, "");
+  var dateClean = startDate.replace(/-/g, "");
   var randomCode = Math.floor(100 + Math.random() * 900);
   var classId = "CLS-" + dateClean + "-" + randomCode;
 
-  var newRow = [
-    classId,
-    className,
-    classDate,
-    startTime,
-    endTime,
-    openingTime,
-    closingTime,
-    "SCHEDULED"
-  ];
-
-  sheet.appendRow(newRow);
+  sheet.appendRow([classId, className, startDate, endDate, startTime, endTime, "SCHEDULED"]);
 
   return jsonResponse(true, "Class created successfully.", {
-    classId: classId,
-    className: className,
-    classDate: classDate,
-    startTime: startTime,
-    endTime: endTime,
-    openingTime: openingTime,
-    closingTime: closingTime,
+    classId: classId, className: className,
+    startDate: startDate, endDate: endDate,
+    startTime: startTime, endTime: endTime,
     adminStatus: "SCHEDULED"
   });
 }
@@ -949,28 +913,18 @@ function updateClass(params) {
   }
 
   var className = String(params.className || data[rowIndex - 1][1]).trim();
-  var classDate = normalizeDateString(params.classDate || data[rowIndex - 1][2]);
-  var startTime = normalizeTimeString(params.startTime || data[rowIndex - 1][3]);
-  var endTime = normalizeTimeString(params.endTime || data[rowIndex - 1][4]);
-  var openingTime = normalizeTimeString(params.openingTime || data[rowIndex - 1][5]);
-  var closingTime = normalizeTimeString(params.closingTime || data[rowIndex - 1][6]);
+  var startDate = normalizeDateString(params.startDate || data[rowIndex - 1][2]);
+  var endDate = normalizeDateString(params.endDate || data[rowIndex - 1][3]);
+  var startTime = normalizeTimeString(params.startTime || data[rowIndex - 1][4]);
+  var endTime = normalizeTimeString(params.endTime || data[rowIndex - 1][5]);
 
-  var startMin = parseTimeToMinutes(startTime);
-  var endMin = parseTimeToMinutes(endTime);
-  var openMin = parseTimeToMinutes(openingTime);
-  var closeMin = parseTimeToMinutes(closingTime);
-
-  if (startMin >= endMin || openMin < startMin || closeMin <= openMin || closeMin > endMin) {
-    return jsonResponse(false, "Invalid time constraints. Please verify times.", null);
+  if (endDate < startDate) return jsonResponse(false, "End Date must be on or after Start Date.", null);
+  if (parseTimeToMinutes(startTime) >= parseTimeToMinutes(endTime)) {
+    return jsonResponse(false, "Start Time must be earlier than End Time.", null);
   }
 
-  sheet.getRange(rowIndex, 2, 1, 6).setValues([[
-    className,
-    classDate,
-    startTime,
-    endTime,
-    openingTime,
-    closingTime
+  sheet.getRange(rowIndex, 2, 1, 5).setValues([[
+    className, startDate, endDate, startTime, endTime
   ]]);
 
   return jsonResponse(true, "Class updated successfully.", { classId: classId });
@@ -996,20 +950,19 @@ function getClasses(params) {
       list.push({
         classId: cId,
         className: data[i][1],
-        classDate: normalizeDateString(data[i][2]),
-        startTime: data[i][3],
-        endTime: data[i][4],
-        openingTime: data[i][5],
-        closingTime: data[i][6],
-        adminStatus: data[i][7] || "SCHEDULED",
+        startDate: normalizeDateString(data[i][2]),
+        endDate: normalizeDateString(data[i][3]),
+        startTime: data[i][4],
+        endTime: data[i][5],
+        adminStatus: data[i][6] || "SCHEDULED",
         isActive: cId === activeClassId
       });
     }
   }
 
-  // Sort descending by date
+  // Sort descending by startDate
   list.sort(function(a, b) {
-    return (b.classDate + b.startTime).localeCompare(a.classDate + a.startTime);
+    return (b.startDate + b.startTime).localeCompare(a.startDate + a.startTime);
   });
 
   return jsonResponse(true, "Classes retrieved.", list);
@@ -1053,28 +1006,14 @@ function enableAttendance(params) {
     return jsonResponse(false, "Class ID " + classId + " does not exist.", null);
   }
 
-  var classDate = normalizeDateString(classRow[2]);
-  var openingTime = normalizeTimeString(classRow[5]);
-  var closingTime = normalizeTimeString(classRow[6]);
+  var startDate = normalizeDateString(classRow[2]);
+  var endDate = normalizeDateString(classRow[3]);
 
   var serverDate = getServerDateString();
-  var serverTime = getServerTimeString();
 
-  // Validate Date matches today
-  if (classDate !== serverDate) {
-    return jsonResponse(false, "Cannot enable attendance: Class date (" + classDate + ") does not match server date (" + serverDate + ").", null);
-  }
-
-  var curMinutes = parseTimeToMinutes(serverTime);
-  var openMinutes = parseTimeToMinutes(openingTime);
-  var closeMinutes = parseTimeToMinutes(closingTime);
-
-  if (curMinutes < openMinutes) {
-    return jsonResponse(false, "Cannot enable attendance before opening time (" + openingTime + "). Server time: " + serverTime, null);
-  }
-
-  if (curMinutes >= closeMinutes) {
-    return jsonResponse(false, "Cannot enable attendance after closing time (" + closingTime + "). Server time: " + serverTime, null);
+  // Allow enabling if today is within the startDate-endDate range
+  if (serverDate < startDate || serverDate > endDate) {
+    return jsonResponse(false, "Cannot enable attendance: today (" + serverDate + ") is outside the class period (" + startDate + " to " + endDate + ").", null);
   }
 
   // Set central settings
@@ -1165,34 +1104,21 @@ function getAttendanceStatus(params) {
   }
 
   var className = classRow[1];
-  var classDate = normalizeDateString(classRow[2]);
-  var startTime = normalizeTimeString(classRow[3]);
-  var endTime = normalizeTimeString(classRow[4]);
-  var openingTime = normalizeTimeString(classRow[5]);
-  var closingTime = normalizeTimeString(classRow[6]);
-  var adminStatus = classRow[7] || "SCHEDULED";
+  var startDate = normalizeDateString(classRow[2]);
+  var endDate = normalizeDateString(classRow[3]);
+  var startTime = normalizeTimeString(classRow[4]);
+  var endTime = normalizeTimeString(classRow[5]);
+  var adminStatus = classRow[6] || "SCHEDULED";
 
   result.classDetails = {
     classId: activeClassId,
     className: className,
-    classDate: classDate,
+    startDate: startDate,
+    endDate: endDate,
     startTime: startTime,
     endTime: endTime,
-    openingTime: openingTime,
-    closingTime: closingTime,
     adminStatus: adminStatus
   };
-
-  // Evaluate 5 conditions:
-  // 1. Admin status is ENABLED
-  // 2. A valid active class exists
-  // 3. Current date matches the class date
-  // 4. Current time >= opening time
-  // 5. Current time < closing time
-
-  var curMin = parseTimeToMinutes(serverTime);
-  var openMin = parseTimeToMinutes(openingTime);
-  var closeMin = parseTimeToMinutes(closingTime);
 
   if (portalSetting !== "ENABLED") {
     result.statusCode = "ADMIN_DISABLED";
@@ -1201,28 +1127,15 @@ function getAttendanceStatus(params) {
     return jsonResponse(true, result.message, result);
   }
 
-  if (classDate !== serverDate) {
+  // Check today is within the class date range
+  if (serverDate < startDate || serverDate > endDate) {
     result.statusCode = "DATE_MISMATCH";
-    result.message = "Class is scheduled for " + classDate + ". Not open today.";
+    result.message = "Class is scheduled from " + startDate + " to " + endDate + ". Not open today.";
     result.isAttendanceOpen = false;
     return jsonResponse(true, result.message, result);
   }
 
-  if (curMin < openMin) {
-    result.statusCode = "NOT_STARTED";
-    result.message = "Attendance has not started yet. Please wait for the scheduled time (" + openingTime + ").";
-    result.isAttendanceOpen = false;
-    return jsonResponse(true, result.message, result);
-  }
-
-  if (curMin >= closeMin) {
-    result.statusCode = "ENDED";
-    result.message = "Attendance submission time has ended.";
-    result.isAttendanceOpen = false;
-    return jsonResponse(true, result.message, result);
-  }
-
-  // All 5 conditions passed!
+  // All conditions passed - attendance is open
   result.isAttendanceOpen = true;
   result.statusCode = "OPEN";
   result.message = "Attendance is now open. You can mark your attendance.";
@@ -1277,11 +1190,10 @@ function submitAttendance(params) {
         targetClass = {
           classId: classData[c][0],
           className: classData[c][1],
-          classDate: normalizeDateString(classData[c][2]),
-          startTime: classData[c][3],
-          endTime: classData[c][4],
-          openingTime: classData[c][5],
-          closingTime: classData[c][6]
+          startDate: normalizeDateString(classData[c][2]),
+          endDate: normalizeDateString(classData[c][3]),
+          startTime: classData[c][4],
+          endTime: classData[c][5]
         };
         break;
       }
@@ -1296,20 +1208,8 @@ function submitAttendance(params) {
     var serverTime = getServerTimeString();
     var serverTimestamp = getServerTimestamp();
 
-    if (targetClass.classDate !== serverDate) {
-      return jsonResponse(false, "Class date does not match current server date.", null);
-    }
-
-    var curMin = parseTimeToMinutes(serverTime);
-    var openMin = parseTimeToMinutes(targetClass.openingTime);
-    var closeMin = parseTimeToMinutes(targetClass.closingTime);
-
-    if (curMin < openMin) {
-      return jsonResponse(false, "Attendance has not started yet. Opening time is " + targetClass.openingTime, null);
-    }
-
-    if (curMin >= closeMin) {
-      return jsonResponse(false, "Attendance submission time has ended.", null);
+    if (serverDate < targetClass.startDate || serverDate > targetClass.endDate) {
+      return jsonResponse(false, "Class is not active today. Period: " + targetClass.startDate + " to " + targetClass.endDate, null);
     }
 
     // 4. Validate Student Exists & Active
@@ -1483,9 +1383,11 @@ function getClassAttendanceReport(params) {
       classInfo = {
         classId: classData[c][0],
         className: classData[c][1],
-        classDate: normalizeDateString(classData[c][2]),
-        startTime: classData[c][3],
-        endTime: classData[c][4]
+        startDate: normalizeDateString(classData[c][2]),
+        endDate: normalizeDateString(classData[c][3]),
+        startTime: classData[c][4],
+        endTime: classData[c][5],
+        adminStatus: classData[c][6]
       };
       break;
     }
@@ -1545,7 +1447,7 @@ function getClassAttendanceReport(params) {
         studentName: st.studentName,
         classId: classInfo.classId,
         className: classInfo.className,
-        date: classInfo.classDate,
+        date: classInfo.startDate,
         time: sub.submissionTime,
         status: "PRESENT",
         attendanceId: sub.attendanceId
@@ -1557,7 +1459,7 @@ function getClassAttendanceReport(params) {
         studentName: st.studentName,
         classId: classInfo.classId,
         className: classInfo.className,
-        date: classInfo.classDate,
+        date: classInfo.startDate,
         time: "-",
         status: "ABSENT",
         attendanceId: "-"
