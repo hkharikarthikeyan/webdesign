@@ -234,9 +234,15 @@ function renderDashboardUI(stats) {
   }
 
   const isEnabled = stats.portalStatus === "ENABLED";
+  const isArmed = stats.configuredPortalStatus === "ENABLED";
   if (portalBadge) {
     portalBadge.className = `status-indicator-badge ${isEnabled ? "enabled" : "disabled"}`;
-    portalBadge.innerHTML = `<span class="pulse-dot ${isEnabled ? "online" : "closed"}"></span> Attendance ${stats.portalStatus}`;
+    const badgeLabel = isEnabled
+      ? "Attendance ENABLED"
+      : isArmed
+        ? "Attendance DISABLED (Auto)"
+        : "Attendance DISABLED";
+    portalBadge.innerHTML = `<span class="pulse-dot ${isEnabled ? "online" : "closed"}"></span> ${badgeLabel}`;
   }
 
   // Update KPI metric numbers
@@ -250,15 +256,46 @@ function renderDashboardUI(stats) {
   const activeClassTitle = document.getElementById("activeClassTitle");
   const activeClassTiming = document.getElementById("activeClassTiming");
   const activeClassWindow = document.getElementById("activeClassWindow");
+  const activeClassBadge = document.getElementById("activeClassBadge");
+  const activeClassSummary = document.getElementById("activeClassSummary");
 
   if (stats.currentClass) {
     activeClassTitle.textContent = stats.currentClass.className;
-    activeClassTiming.textContent = `${stats.currentClass.startDate} to ${stats.currentClass.endDate} | ${stats.currentClass.startTime} - ${stats.currentClass.endTime}`;
-    activeClassWindow.textContent = `Period: ${stats.currentClass.startDate} → ${stats.currentClass.endDate}`;
+    activeClassTiming.textContent = `${stats.currentClass.startDate} to ${stats.currentClass.endDate}`;
+    activeClassWindow.textContent = `Daily Window: ${stats.currentClass.startTime} - ${stats.currentClass.endTime}`;
+
+    if (activeClassBadge) {
+      if (isEnabled) {
+        activeClassBadge.className = "badge badge-present";
+        activeClassBadge.textContent = "OPEN NOW";
+      } else if (isArmed) {
+        activeClassBadge.className = "badge badge-scheduled";
+        activeClassBadge.textContent = "AUTO-DISABLED (OUTSIDE WINDOW)";
+      } else if (stats.windowState && stats.windowState.isExpired) {
+        activeClassBadge.className = "badge badge-absent";
+        activeClassBadge.textContent = "ENDED / DISABLED";
+      } else {
+        activeClassBadge.className = "badge badge-absent";
+        activeClassBadge.textContent = "DISABLED";
+      }
+    }
+
+    if (activeClassSummary) {
+      activeClassSummary.textContent = isArmed && stats.windowState
+        ? stats.windowState.message
+        : "Control student submissions centrally across all devices.";
+    }
   } else {
     activeClassTitle.textContent = "No Active Class Session";
     activeClassTiming.textContent = "Schedule or select a class below to enable attendance.";
     activeClassWindow.textContent = "-";
+    if (activeClassBadge) {
+      activeClassBadge.className = "badge badge-scheduled";
+      activeClassBadge.textContent = "Central Status";
+    }
+    if (activeClassSummary) {
+      activeClassSummary.textContent = "Control student submissions centrally across all devices.";
+    }
   }
 
   // Quick buttons styling based on status
@@ -266,7 +303,7 @@ function renderDashboardUI(stats) {
   const btnDisable = document.getElementById("btnQuickDisable");
 
   if (btnEnable && btnDisable) {
-    if (isEnabled) {
+    if (isArmed) {
       btnEnable.style.opacity = "0.6";
       btnDisable.style.opacity = "1";
     } else {
@@ -543,7 +580,7 @@ async function loadClassesList() {
   const tableBody = document.getElementById("classesTableBody");
   if (!tableBody) return;
 
-  tableBody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding: 24px;"><span class="spinner spinner-dark"></span> Loading classes from Google Sheets...</td></tr>`;
+  tableBody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding: 24px;"><span class="spinner spinner-dark"></span> Loading classes from Google Sheets...</td></tr>`;
 
   try {
     const res = await API.getClasses();
@@ -570,11 +607,29 @@ function renderClassesTable(classes) {
   if (countEl) countEl.textContent = `${classes.length} classes`;
 
   if (classes.length === 0) {
-    tableBody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding: 24px; color: var(--slate-400);">No classes scheduled yet. Click "Create New Class" to add one.</td></tr>`;
+    tableBody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding: 24px; color: var(--slate-400);">No classes scheduled yet. Click "Create New Class" to add one.</td></tr>`;
     return;
   }
 
-  tableBody.innerHTML = classes.map((c) => `
+  tableBody.innerHTML = classes.map((c) => {
+    let badgeClass = "badge-scheduled";
+    let badgeText = c.adminStatus || "SCHEDULED";
+
+    if (c.isActiveNow) {
+      badgeClass = "badge-present";
+      badgeText = "ACTIVE NOW";
+    } else if (c.isArmed) {
+      badgeClass = "badge-scheduled";
+      badgeText = "SCHEDULED (AUTO)";
+    } else if (c.isExpired) {
+      badgeClass = "badge-absent";
+      badgeText = "ENDED";
+    } else if (c.adminStatus === "DISABLED") {
+      badgeClass = "badge-absent";
+      badgeText = "DISABLED";
+    }
+
+    return `
     <tr>
       <td><code>${c.classId}</code></td>
       <td><strong>${escapeHtml(c.className)}</strong></td>
@@ -582,17 +637,18 @@ function renderClassesTable(classes) {
       <td>${c.endDate}</td>
       <td>${c.startTime} - ${c.endTime}</td>
       <td>
-        <span class="badge ${c.isActive ? 'badge-present' : 'badge-scheduled'}">
-          ${c.isActive ? 'ACTIVE NOW' : c.adminStatus}
+        <span class="badge ${badgeClass}" title="${escapeHtml(c.windowMessage || "")}">
+          ${badgeText}
         </span>
       </td>
       <td>
-        <button class="btn-portal btn-primary" style="padding: 6px 12px; font-size: 0.8rem; width: auto;" onclick="quickEnableClass('${c.classId}')">
+        <button class="btn-portal btn-primary" style="padding: 6px 12px; font-size: 0.8rem; width: auto;" onclick="quickEnableClass('${c.classId}')" ${c.isExpired ? "disabled title='Class period has ended'" : ""}>
           Enable
         </button>
       </td>
     </tr>
-  `).join("");
+  `;
+  }).join("");
 }
 
 window.quickEnableClass = async function(classId) {

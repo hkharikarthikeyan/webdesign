@@ -610,13 +610,36 @@ function getDashboardStats(params) {
           className: classData[j][1],
           startDate: normalizeDateString(classData[j][2]),
           endDate: normalizeDateString(classData[j][3]),
-          startTime: classData[j][4],
-          endTime: classData[j][5],
+          startTime: normalizeTimeString(classData[j][4]),
+          endTime: normalizeTimeString(classData[j][5]),
           adminStatus: classData[j][6]
         };
         break;
       }
     }
+  }
+
+  var serverDate = getServerDateString();
+  var serverTime = getServerTimeString();
+  var configuredPortalStatus = portalStatus;
+  var effectivePortalStatus = "DISABLED";
+  var windowState = null;
+
+  if (currentClass) {
+    windowState = evaluateClassWindow(currentClass, serverDate, serverTime);
+
+    if (configuredPortalStatus === "ENABLED" && windowState.isExpired) {
+      // Permanently past end date/time -> auto-disable in Sheets
+      autoDisableClassAndPortal(classesSheet, activeClassId);
+      configuredPortalStatus = "DISABLED";
+      currentClass.adminStatus = "DISABLED";
+    } else if (configuredPortalStatus === "ENABLED" && windowState.isActiveNow) {
+      effectivePortalStatus = "ENABLED";
+    }
+  } else if (configuredPortalStatus === "ENABLED") {
+    // Active class missing -> safely disable portal
+    setSetting("portalStatus", "DISABLED");
+    configuredPortalStatus = "DISABLED";
   }
 
   // Calculate attendance for current active class or latest class
@@ -627,7 +650,7 @@ function getDashboardStats(params) {
   var targetClassId = activeClassId;
   if (!targetClassId && classesSheet && classesSheet.getLastRow() > 1) {
     // Pick the most recent class if no active class
-    var latestRow = classesSheet.getRange(classesSheet.getLastRow(), 1, 1, 8).getValues()[0];
+    var latestRow = classesSheet.getRange(classesSheet.getLastRow(), 1, 1, 7).getValues()[0];
     targetClassId = latestRow[0];
   }
 
@@ -657,11 +680,13 @@ function getDashboardStats(params) {
     presentStudents: presentCount,
     absentStudents: absentCount,
     attendancePercentage: attendancePercentage,
-    portalStatus: portalStatus,
+    portalStatus: effectivePortalStatus,
+    configuredPortalStatus: configuredPortalStatus,
+    windowState: windowState,
     activeClassId: activeClassId,
     currentClass: currentClass,
     serverTime: getServerTimestamp(),
-    serverDate: getServerDateString()
+    serverDate: serverDate
   });
 }
 
@@ -847,8 +872,6 @@ function createClass(params) {
   var endDate = normalizeDateString(params.endDate);
   var startTime = normalizeTimeString(params.startTime);
   var endTime = normalizeTimeString(params.endTime);
-  var openingTime = normalizeTimeString(params.openingTime);
-  var closingTime = normalizeTimeString(params.closingTime);
 
   if (!className) return jsonResponse(false, "Class Name is mandatory.", null);
   if (!startDate) return jsonResponse(false, "Start Date is mandatory.", null);
@@ -943,19 +966,53 @@ function getClasses(params) {
   var data = sheet.getDataRange().getValues();
   var list = [];
   var activeClassId = getSetting("activeClassId") || "";
+  var portalSetting = getSetting("portalStatus") || "DISABLED";
+  var serverDate = getServerDateString();
+  var serverTime = getServerTimeString();
 
   for (var i = 1; i < data.length; i++) {
     var cId = String(data[i][0]).trim();
     if (cId) {
+      var startDate = normalizeDateString(data[i][2]);
+      var endDate = normalizeDateString(data[i][3]);
+      var startTime = normalizeTimeString(data[i][4]);
+      var endTime = normalizeTimeString(data[i][5]);
+      var adminStatus = String(data[i][6] || "SCHEDULED").trim().toUpperCase();
+
+      var windowState = evaluateClassWindow({
+        startDate: startDate,
+        endDate: endDate,
+        startTime: startTime,
+        endTime: endTime
+      }, serverDate, serverTime);
+
+      // Auto-disable expired rows in Sheets
+      if (windowState.isExpired && adminStatus === "ENABLED") {
+        adminStatus = "DISABLED";
+        sheet.getRange(i + 1, 7).setValue("DISABLED");
+        if (cId === activeClassId && portalSetting === "ENABLED") {
+          setSetting("portalStatus", "DISABLED");
+          portalSetting = "DISABLED";
+        }
+      }
+
+      var isArmed = (cId === activeClassId && portalSetting === "ENABLED" && !windowState.isExpired);
+      var isActiveNow = isArmed && windowState.isActiveNow;
+
       list.push({
         classId: cId,
         className: data[i][1],
-        startDate: normalizeDateString(data[i][2]),
-        endDate: normalizeDateString(data[i][3]),
-        startTime: data[i][4],
-        endTime: data[i][5],
-        adminStatus: data[i][6] || "SCHEDULED",
-        isActive: cId === activeClassId
+        startDate: startDate,
+        endDate: endDate,
+        startTime: startTime,
+        endTime: endTime,
+        adminStatus: adminStatus,
+        isActive: isActiveNow,
+        isActiveNow: isActiveNow,
+        isArmed: isArmed,
+        isExpired: windowState.isExpired,
+        windowStatusCode: windowState.statusCode,
+        windowMessage: windowState.message
       });
     }
   }
@@ -975,8 +1032,166 @@ function getClasses(params) {
  */
 
 /**
- * Enable Attendance for a specific Class ID
- * Admin cannot enable attendance outside configured attendance window
+ * Evaluate whether a class is active right now based on server date and time.
+ * Active ONLY when:
+ *   startDate <= serverDate <= endDate  AND  startTime <= serverTime < endTime
+ */
+function evaluateClassWindow(classInfo, serverDate, serverTime) {
+  var startDate = normalizeDateString(classInfo.startDate);
+  var endDate = normalizeDateString(classInfo.endDate);
+  var startTime = normalizeTimeString(classInfo.startTime);
+  var endTime = normalizeTimeString(classInfo.endTime);
+
+  if (!startDate || !endDate || !startTime || !endTime) {
+    return {
+      isDateInRange: false,
+      isTimeInRange: false,
+      isActiveNow: false,
+      isExpired: false,
+      statusCode: "INVALID_SCHEDULE",
+      message: "Class schedule date or time range is invalid."
+    };
+  }
+
+  var curMin = parseTimeToMinutes(serverTime);
+  var startMin = parseTimeToMinutes(startTime);
+  var endMin = parseTimeToMinutes(endTime);
+
+  if (curMin < 0 || startMin < 0 || endMin < 0 || startMin >= endMin) {
+    return {
+      isDateInRange: false,
+      isTimeInRange: false,
+      isActiveNow: false,
+      isExpired: false,
+      statusCode: "INVALID_SCHEDULE",
+      message: "Class schedule time range is invalid."
+    };
+  }
+
+  if (serverDate < startDate) {
+    return {
+      isDateInRange: false,
+      isTimeInRange: false,
+      isActiveNow: false,
+      isExpired: false,
+      statusCode: "NOT_STARTED",
+      message: "Attendance will open from " + startDate + " to " + endDate + " (" + startTime + " - " + endTime + ")."
+    };
+  }
+
+  if (serverDate > endDate) {
+    return {
+      isDateInRange: false,
+      isTimeInRange: false,
+      isActiveNow: false,
+      isExpired: true,
+      statusCode: "ENDED",
+      message: "Class period ended on " + endDate + ". Attendance has been automatically disabled."
+    };
+  }
+
+  // Within date range: check daily time window
+  if (curMin < startMin) {
+    return {
+      isDateInRange: true,
+      isTimeInRange: false,
+      isActiveNow: false,
+      isExpired: false,
+      statusCode: "NOT_STARTED",
+      message: "Attendance is disabled outside class timing. Opens today at " + startTime + "."
+    };
+  }
+
+  if (curMin >= endMin) {
+    if (serverDate === endDate) {
+      return {
+        isDateInRange: true,
+        isTimeInRange: false,
+        isActiveNow: false,
+        isExpired: true,
+        statusCode: "ENDED",
+        message: "Attendance ended at " + endTime + " on " + endDate + ". Attendance has been automatically disabled."
+      };
+    }
+
+    return {
+      isDateInRange: true,
+      isTimeInRange: false,
+      isActiveNow: false,
+      isExpired: false,
+      statusCode: "ENDED",
+      message: "Attendance is disabled outside class timing. Reopens tomorrow at " + startTime + "."
+    };
+  }
+
+  return {
+    isDateInRange: true,
+    isTimeInRange: true,
+    isActiveNow: true,
+    isExpired: false,
+    statusCode: "OPEN",
+    message: "Attendance is now open. You can mark your attendance."
+  };
+}
+
+/**
+ * Persist DISABLED status in both Settings and Classes sheet (Admin Status column 7)
+ */
+function autoDisableClassAndPortal(classesSheet, classId) {
+  setSetting("portalStatus", "DISABLED");
+  if (!classesSheet || !classId || classesSheet.getLastRow() <= 1) return;
+
+  var data = classesSheet.getDataRange().getValues();
+  for (var i = 1; i < data.length; i++) {
+    if (String(data[i][0]).trim() === String(classId).trim()) {
+      classesSheet.getRange(i + 1, 7).setValue("DISABLED");
+      break;
+    }
+  }
+}
+
+/**
+ * Optional helper for a Google Apps Script time-driven trigger (e.g. every 5 minutes)
+ * to keep sheet cells automatically updated even when no user visits the web app.
+ */
+function autoDisableExpiredClasses() {
+  var ss = getSpreadsheet();
+  var classesSheet = ss.getSheetByName(SHEET_CLASSES);
+  if (!classesSheet || classesSheet.getLastRow() <= 1) return;
+
+  var serverDate = getServerDateString();
+  var serverTime = getServerTimeString();
+  var activeClassId = getSetting("activeClassId") || "";
+  var portalSetting = getSetting("portalStatus") || "DISABLED";
+  var data = classesSheet.getDataRange().getValues();
+
+  for (var i = 1; i < data.length; i++) {
+    var cId = String(data[i][0]).trim();
+    if (!cId) continue;
+
+    var adminStatus = String(data[i][6] || "").trim().toUpperCase();
+    var windowState = evaluateClassWindow({
+      startDate: data[i][2],
+      endDate: data[i][3],
+      startTime: data[i][4],
+      endTime: data[i][5]
+    }, serverDate, serverTime);
+
+    if (windowState.isExpired && adminStatus === "ENABLED") {
+      classesSheet.getRange(i + 1, 7).setValue("DISABLED");
+      if (cId === activeClassId && portalSetting === "ENABLED") {
+        setSetting("portalStatus", "DISABLED");
+        portalSetting = "DISABLED";
+      }
+    }
+  }
+}
+
+/**
+ * Enable Attendance for a specific Class ID.
+ * Can be enabled for an active or upcoming class; automatically remains active ONLY
+ * between startDate..endDate and startTime..endTime, and disabled outside those bounds.
+ * Expired classes (past endDate/endTime) cannot be enabled.
  */
 function enableAttendance(params) {
   var classId = String(params.classId || "").trim();
@@ -993,6 +1208,7 @@ function enableAttendance(params) {
   var data = classesSheet.getDataRange().getValues();
   var classRow = null;
   var rowIndex = -1;
+  var previousActiveClassId = getSetting("activeClassId") || "";
 
   for (var i = 1; i < data.length; i++) {
     if (String(data[i][0]).trim() === classId) {
@@ -1008,25 +1224,56 @@ function enableAttendance(params) {
 
   var startDate = normalizeDateString(classRow[2]);
   var endDate = normalizeDateString(classRow[3]);
+  var startTime = normalizeTimeString(classRow[4]);
+  var endTime = normalizeTimeString(classRow[5]);
 
   var serverDate = getServerDateString();
+  var serverTime = getServerTimeString();
 
-  // Allow enabling if today is within the startDate-endDate range
-  if (serverDate < startDate || serverDate > endDate) {
-    return jsonResponse(false, "Cannot enable attendance: today (" + serverDate + ") is outside the class period (" + startDate + " to " + endDate + ").", null);
+  var windowState = evaluateClassWindow({
+    startDate: startDate,
+    endDate: endDate,
+    startTime: startTime,
+    endTime: endTime
+  }, serverDate, serverTime);
+
+  if (windowState.statusCode === "INVALID_SCHEDULE") {
+    return jsonResponse(false, windowState.message, null);
   }
 
-  // Set central settings
+  if (windowState.isExpired) {
+    classesSheet.getRange(rowIndex, 7).setValue("DISABLED");
+    return jsonResponse(false, "Cannot enable attendance: this class period (" + startDate + " to " + endDate + ", " + startTime + " - " + endTime + ") has already ended.", null);
+  }
+
+  // Disable previous active class row in sheet so only one class stays enabled
+  if (previousActiveClassId && previousActiveClassId !== classId) {
+    for (var p = 1; p < data.length; p++) {
+      if (String(data[p][0]).trim() === previousActiveClassId && String(data[p][6] || "").trim().toUpperCase() === "ENABLED") {
+        classesSheet.getRange(p + 1, 7).setValue("DISABLED");
+        break;
+      }
+    }
+  }
+
+  // Set central settings (armed schedule)
   setSetting("portalStatus", "ENABLED");
   setSetting("activeClassId", classId);
 
-  // Update Class Admin Status
-  classesSheet.getRange(rowIndex, 8).setValue("ENABLED");
+  // Update Class Admin Status (column 7)
+  classesSheet.getRange(rowIndex, 7).setValue("ENABLED");
 
-  return jsonResponse(true, "Attendance ENABLED for class: " + classRow[1], {
+  var msg = windowState.isActiveNow
+    ? "Attendance ENABLED and OPEN for class: " + classRow[1]
+    : "Schedule ENABLED for " + classRow[1] + ". It will automatically stay open only from " + startDate + " to " + endDate + " (" + startTime + " - " + endTime + ") and disabled outside those dates and timings.";
+
+  return jsonResponse(true, msg, {
     classId: classId,
     className: classRow[1],
-    portalStatus: "ENABLED"
+    portalStatus: windowState.isActiveNow ? "ENABLED" : "DISABLED",
+    configuredPortalStatus: "ENABLED",
+    isActiveNow: windowState.isActiveNow,
+    windowState: windowState
   });
 }
 
@@ -1044,7 +1291,7 @@ function disableAttendance(params) {
       var data = classesSheet.getDataRange().getValues();
       for (var i = 1; i < data.length; i++) {
         if (String(data[i][0]).trim() === activeClassId) {
-          classesSheet.getRange(i + 1, 8).setValue("DISABLED");
+          classesSheet.getRange(i + 1, 7).setValue("DISABLED");
           break;
         }
       }
@@ -1071,7 +1318,8 @@ function getAttendanceStatus(params) {
   var result = {
     serverDate: serverDate,
     serverTime: serverTime,
-    portalStatus: portalSetting,
+    portalStatus: "DISABLED",
+    configuredPortalStatus: portalSetting,
     activeClassId: activeClassId,
     isAttendanceOpen: false,
     statusCode: "CLOSED",
@@ -1110,6 +1358,21 @@ function getAttendanceStatus(params) {
   var endTime = normalizeTimeString(classRow[5]);
   var adminStatus = classRow[6] || "SCHEDULED";
 
+  var windowState = evaluateClassWindow({
+    startDate: startDate,
+    endDate: endDate,
+    startTime: startTime,
+    endTime: endTime
+  }, serverDate, serverTime);
+
+  // Auto-disable permanently expired schedules in Sheets
+  if (portalSetting === "ENABLED" && windowState.isExpired) {
+    autoDisableClassAndPortal(classesSheet, activeClassId);
+    portalSetting = "DISABLED";
+    adminStatus = "DISABLED";
+    result.configuredPortalStatus = "DISABLED";
+  }
+
   result.classDetails = {
     classId: activeClassId,
     className: className,
@@ -1121,24 +1384,28 @@ function getAttendanceStatus(params) {
   };
 
   if (portalSetting !== "ENABLED") {
-    result.statusCode = "ADMIN_DISABLED";
-    result.message = "Attendance is currently closed by the administrator.";
+    result.portalStatus = "DISABLED";
+    result.statusCode = windowState.isExpired ? "ENDED" : "ADMIN_DISABLED";
+    result.message = windowState.isExpired
+      ? windowState.message
+      : "Attendance is currently closed by the administrator.";
     result.isAttendanceOpen = false;
     return jsonResponse(true, result.message, result);
   }
 
-  // Check today is within the class date range
-  if (serverDate < startDate || serverDate > endDate) {
-    result.statusCode = "DATE_MISMATCH";
-    result.message = "Class is scheduled from " + startDate + " to " + endDate + ". Not open today.";
+  if (!windowState.isActiveNow) {
+    result.portalStatus = "DISABLED";
+    result.statusCode = windowState.statusCode;
+    result.message = windowState.message;
     result.isAttendanceOpen = false;
     return jsonResponse(true, result.message, result);
   }
 
   // All conditions passed - attendance is open
+  result.portalStatus = "ENABLED";
   result.isAttendanceOpen = true;
   result.statusCode = "OPEN";
-  result.message = "Attendance is now open. You can mark your attendance.";
+  result.message = windowState.message;
 
   return jsonResponse(true, result.message, result);
 }
@@ -1192,8 +1459,8 @@ function submitAttendance(params) {
           className: classData[c][1],
           startDate: normalizeDateString(classData[c][2]),
           endDate: normalizeDateString(classData[c][3]),
-          startTime: classData[c][4],
-          endTime: classData[c][5]
+          startTime: normalizeTimeString(classData[c][4]),
+          endTime: normalizeTimeString(classData[c][5])
         };
         break;
       }
@@ -1208,8 +1475,15 @@ function submitAttendance(params) {
     var serverTime = getServerTimeString();
     var serverTimestamp = getServerTimestamp();
 
-    if (serverDate < targetClass.startDate || serverDate > targetClass.endDate) {
-      return jsonResponse(false, "Class is not active today. Period: " + targetClass.startDate + " to " + targetClass.endDate, null);
+    var windowState = evaluateClassWindow(targetClass, serverDate, serverTime);
+
+    if (windowState.isExpired) {
+      autoDisableClassAndPortal(classesSheet, activeClassId);
+      return jsonResponse(false, windowState.message, null);
+    }
+
+    if (!windowState.isActiveNow) {
+      return jsonResponse(false, windowState.message, null);
     }
 
     // 4. Validate Student Exists & Active
@@ -1385,8 +1659,8 @@ function getClassAttendanceReport(params) {
         className: classData[c][1],
         startDate: normalizeDateString(classData[c][2]),
         endDate: normalizeDateString(classData[c][3]),
-        startTime: classData[c][4],
-        endTime: classData[c][5],
+        startTime: normalizeTimeString(classData[c][4]),
+        endTime: normalizeTimeString(classData[c][5]),
         adminStatus: classData[c][6]
       };
       break;

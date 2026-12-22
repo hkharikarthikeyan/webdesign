@@ -110,7 +110,12 @@ const AttendanceManager = {
 
       // Update Report Header & Stats
       document.getElementById("reportClassName").textContent = data.classInfo.className;
-      document.getElementById("reportClassDate").textContent = data.classInfo.classDate;
+      const reportDateRange = data.classInfo.startDate && data.classInfo.endDate
+        ? (data.classInfo.startDate === data.classInfo.endDate
+            ? data.classInfo.startDate
+            : `${data.classInfo.startDate} to ${data.classInfo.endDate}`)
+        : (data.classInfo.classDate || "-");
+      document.getElementById("reportClassDate").textContent = reportDateRange;
       document.getElementById("reportTotalStudents").textContent = data.totalStudents;
       document.getElementById("reportPresentCount").textContent = data.presentCount;
       document.getElementById("reportAbsentCount").textContent = data.absentCount;

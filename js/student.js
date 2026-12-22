@@ -122,9 +122,13 @@ function renderStatusUI(data) {
   if (data.classDetails) {
     classDetailsCard.style.display = "block";
     classNameEl.textContent = data.classDetails.className || "Class Scheduled";
-    classDateEl.textContent = data.classDetails.classDate || "-";
-    classTimingEl.textContent = `${data.classDetails.startTime} - ${data.classDetails.endTime}`;
-    classWindowEl.textContent = `${data.classDetails.openingTime} - ${data.classDetails.closingTime}`;
+    const startDate = data.classDetails.startDate || "";
+    const endDate = data.classDetails.endDate || "";
+    classDateEl.textContent = startDate && endDate
+      ? (startDate === endDate ? startDate : `${startDate} to ${endDate}`)
+      : (data.classDetails.classDate || "-");
+    classTimingEl.textContent = `${data.classDetails.startTime || "-"} - ${data.classDetails.endTime || "-"}`;
+    classWindowEl.textContent = data.isAttendanceOpen ? "OPEN (Active Now)" : "DISABLED (Outside Window)";
   } else {
     classDetailsCard.style.display = "none";
   }
@@ -161,6 +165,12 @@ function renderStatusUI(data) {
       statusIcon.textContent = "🔒";
       statusTitle.textContent = "Attendance Closed";
       statusMsg.textContent = data.message || "Attendance submission time has ended.";
+    } else if (data.statusCode === "DATE_MISMATCH") {
+      statusCard.classList.add("closed");
+      pulseDot.classList.add("closed");
+      statusIcon.textContent = "📅";
+      statusTitle.textContent = "Attendance Disabled Today";
+      statusMsg.textContent = data.message || "Today is outside the scheduled class date range.";
     } else {
       statusCard.classList.add("idle");
       pulseDot.classList.add("closed");

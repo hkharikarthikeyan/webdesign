@@ -128,11 +128,14 @@ const ExcelEngine = {
 
     // Format rows according to expected Excel columns:
     // Roll Number | Student Name | Class Name | Date | Time | Status
+    const fallbackDate = classInfo
+      ? (classInfo.startDate || classInfo.classDate || "")
+      : "";
     const exportRows = reportData.map((item) => ({
       "Roll Number": item.rollNumber,
       "Student Name": item.studentName,
       "Class Name": item.className || (classInfo ? classInfo.className : ""),
-      "Date": item.date || (classInfo ? classInfo.classDate : ""),
+      "Date": item.date || fallbackDate,
       "Time": item.time || "-",
       "Status": item.status // PRESENT or ABSENT
     }));
@@ -153,7 +156,7 @@ const ExcelEngine = {
     XLSX.utils.book_append_sheet(workbook, worksheet, "Attendance Report");
 
     const safeClassName = (classInfo?.className || "Class").replace(/[^a-zA-Z0-9_-]/g, "_");
-    const safeDate = (classInfo?.classDate || "").replace(/-/g, "");
+    const safeDate = (classInfo?.startDate || classInfo?.classDate || "").replace(/-/g, "");
     const fileName = `Attendance_${safeClassName}_${safeDate || "Report"}.xlsx`;
 
     XLSX.writeFile(workbook, fileName);
